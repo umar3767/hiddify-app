@@ -63,8 +63,11 @@ object Settings {
         get() = preferences.getString(SettingsKey.ACTIVE_PROFILE_NAME, "")!!
         set(value) = preferences.edit().putString(SettingsKey.ACTIVE_PROFILE_NAME, value).apply()
 
+    val auraPackage: String
+        get() = preferences.getString("flutter.aura_package", "").orEmpty()
+
     var serviceMode: String
-        get() = preferences.getString(SettingsKey.SERVICE_MODE, ServiceMode.VPN)!!
+        get() = if (auraPackage.isNotEmpty()) ServiceMode.VPN else preferences.getString(SettingsKey.SERVICE_MODE, ServiceMode.VPN)!!
         set(value) = preferences.edit().putString(SettingsKey.SERVICE_MODE, value).apply()
 
     var configOptions: String

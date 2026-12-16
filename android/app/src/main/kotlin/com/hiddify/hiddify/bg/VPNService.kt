@@ -106,7 +106,7 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
 //        service.fileDescriptor?.close()
 
         val builder = Builder()
-            .setSession("hiddify")
+            .setSession("AURA VPN")
             .setMtu(options.mtu)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -125,6 +125,14 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
             builder.addAddress(address.address(), address.prefix())
         }
 
+        val target = Settings.auraPackage
+        if (target.isNotEmpty()) {
+            check(options.autoRoute) { "TikTok requires VPN routing" }
+            check(target in setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+                "com.zhiliaoapp.musically.go", "com.ss.android.ugc.tiktok.lite"))
+            check(packageManager.getApplicationInfo(target, 0).enabled) { "TikTok unavailable" }
+            builder.addAllowedApplication(target)
+        }
         if (options.autoRoute) {
             if (options.dnsMode.value != Libbox.DNSModeDisabled) {
                 val dnsServerAddress = options.dnsServerAddress
@@ -179,7 +187,9 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
                 }
             }
 
-            if (Settings.perAppProxyEnabled) {
+            if (target.isNotEmpty()) {
+                // Already restricted above.
+            } else if (Settings.perAppProxyEnabled) {
                 val appList = Settings.perAppProxyList
                 if (Settings.perAppProxyMode == PerAppProxyMode.INCLUDE) {
                     appList.forEach {

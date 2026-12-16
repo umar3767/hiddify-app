@@ -1,255 +1,461 @@
-import 'package:dartx/dartx.dart';
 import 'package:flutter/material.dart';
-import 'package:gap/gap.dart';
-import 'package:hiddify/core/app_info/app_info_provider.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
-import 'package:hiddify/features/home/widget/connection_button.dart';
-import 'package:hiddify/features/home/widget/local_proxy_hint.dart';
+import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
+import 'package:hiddify/features/connection/model/connection_status.dart';
+import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
+import 'package:hiddify/features/home/widget/policy.dart';
+import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
-import 'package:hiddify/features/profile/widget/profile_tile.dart';
+import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_card.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_delay_indicator.dart';
-import 'package:hiddify/gen/assets.gen.dart';
+import 'package:hiddify/features/proxy/active/active_proxy_notifier.dart';
+import 'package:hiddify/features/settings/data/config_option_repository.dart';
+import 'package:hiddify/singbox/model/singbox_config_enum.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:sliver_tools/sliver_tools.dart';
+import 'package:installed_apps/installed_apps.dart';
+
+const _ice = Color(0xff93bbff);
+const _mint = Color(0xff78f5d6);
+const _muted = Color(0xffb2bed4);
+const _ink = Color(0xff090e19);
 
 class HomePage extends HookConsumerWidget {
   const HomePage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final t = ref.watch(translationsProvider).requireValue;
-    // final hasAnyProfile = ref.watch(hasAnyProfileProvider);
-    final activeProfile = ref.watch(activeProfileProvider);
+    final state = ref.watch(connectionNotifierProvider);
+    final status = state.valueOrNull;
+    final active = ref.watch(activeProfileProvider);
+    final profile = active.valueOrNull;
+    final health = ref.watch(connectionHealthProvider);
+    final target = ref.watch(Preferences.auraPackage);
+    final pending = useState(false);
+    final busy =
+        pending.value || ref.watch(addProfileNotifierProvider).isLoading;
+    final off = status is Disconnected || state.hasError;
+    final online = status is Connected;
+    final switching =
+        status is Connecting || status is Waiting || status is HotReloading;
+    final failure = status is Disconnected ? status.connectionFailure : null;
+    final accent = online ? _mint : _ice;
+    final sheets = ref.read(bottomSheetsNotifierProvider.notifier);
+    final dialogs = ref.read(dialogNotifierProvider.notifier);
+    final label = state.hasError || failure != null
+        ? 'Ошибка подключения'
+        : online && (health?.degraded ?? false)
+        ? 'Канал нестабилен'
+        : online && (health?.hopPending ?? false)
+        ? 'Ожидание маршрута'
+        : status?.present(t) ?? 'Запуск…';
+    final canChange = off && !busy;
 
-    return Scaffold(
-      appBar: AppBar(
-        // leading: (RootScaffold.stateKey.currentState?.hasDrawer ?? false) && showDrawerButton(context)
-        //     ? DrawerButton(
-        //         onPressed: () {
-        //           RootScaffold.stateKey.currentState?.openDrawer();
-        //         },
-        //       )
-        //     : null,
-        title: Row(
-          children: [
-            Assets.images.logo.svg(height: 24),
-            const Gap(8),
-            Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: t.common.appTitle),
-                  const TextSpan(text: " "),
-                  const WidgetSpan(child: AppVersionLabel(), alignment: PlaceholderAlignment.middle),
-                ],
+    void notice(String text) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(text)));
+      }
+    }
+
+    Future<void> aether() async {
+      if (busy) return;
+      pending.value = true;
+      try {
+        ref.invalidate(freeProfilesNotifierProvider);
+        final catalog = await ref.read(
+          freeProfilesFilteredByRegionProvider.future,
+        );
+        if (!context.mounted) return;
+        final item = catalog
+            .where(
+              (p) =>
+                  p.title.en == 'Aether' &&
+                  trustedCatalogLink(p.sublink) &&
+                  p.consent.en.trim().isNotEmpty &&
+                  (p.neededFeatures?.isEmpty ?? true),
+            )
+            .firstOrNull;
+        if (item == null) {
+          notice(
+            'Aether недоступен для этого региона. Можно добавить свой профиль через +.',
+          );
+          return;
+        }
+        if (!await dialogs.showFreeProfileConsent(
+          title: item.title.en,
+          consent: item.consent.en,
+        )) {
+          return;
+        }
+        if (!context.mounted) return;
+        await ref
+            .read(addProfileNotifierProvider.notifier)
+            .addManual(
+              url: item.sublink,
+              userOverride: UserOverride(
+                name: item.title.en,
+                updateInterval: 12,
               ),
-            ),
-          ],
-        ),
-        actions: [
-          // IconButton(
-          //     onPressed: () => const QuickSettingsRoute().push(context),
-          //     icon: const Icon(FluentIcons.options_24_filled),
-          //     material: (context, platform) => MaterialIconButtonData(
-          //           tooltip: t.config.quickSettings,
-          //         )),
-          // IconButton(
-          //     onPressed: () => const AddProfileRoute().push(context),
-          //     icon: const Icon(FluentIcons.add_circle_24_filled),
-          //     material: (context, platform) => MaterialIconButtonData(
-          //           tooltip: t.profile.add.buttonText,
-          //         )),
-          Semantics(
-            key: const ValueKey("profile_add_button"),
-            label: t.pages.profiles.add,
-            child: IconButton(
-              icon: Icon(Icons.add_rounded, color: theme.colorScheme.primary),
-              onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
-            ),
-          ),
-          const Gap(8),
-        ],
-      ),
-      // The sky and the map are drawn once into their own layer: a ripple or a label changing on
-      // the page no longer redraws the whole map image under it.
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                // A sky behind the connect button, as at an eclipse: in dark mode a touch lighter round
-                // the button, fading to the theme's own dark; in light mode brightest there, a touch
-                // darker towards the edges. Both barely there, centred on where the button sits.
-                gradient: theme.brightness == Brightness.dark
-                    ? RadialGradient(
-                        center: const Alignment(0, -.15),
-                        radius: .85,
-                        colors: [
-                          Colors.white.withValues(alpha: .045),
-                          Colors.white.withValues(alpha: .015),
-                          Colors.white.withValues(alpha: 0),
-                        ],
-                        stops: const [0, .45, 1],
-                      )
-                    : RadialGradient(
-                        center: const Alignment(0, -.15),
-                        radius: 1.1,
-                        colors: [
-                          Colors.white.withValues(alpha: .55),
-                          Colors.white.withValues(alpha: 0),
-                          Colors.black.withValues(alpha: .045),
-                        ],
-                        stops: const [0, .5, 1],
-                      ),
-                image: DecorationImage(
-                  image: const AssetImage('assets/images/world_map.png'), // Replace with your image path
-                  fit: BoxFit.cover,
-                  opacity: 0.09,
-                  colorFilter: theme.brightness == Brightness.dark
-                      ? ColorFilter.mode(Colors.white.withValues(alpha: .15), BlendMode.srcIn) //
-                      : ColorFilter.mode(
-                          Colors.grey.withValues(alpha: 1),
-                          BlendMode.srcATop,
-                        ), // Apply white tint in dark mode
-                ),
-              ),
-            ),
-          ),
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: 600, // Set the maximum width here
+            );
+      } catch (_) {
+        notice(
+          'Не удалось открыть каталог Hiddify. Попробуйте позже или добавьте свой профиль.',
+        );
+      } finally {
+        if (context.mounted) pending.value = false;
+      }
+    }
+
+    Future<void> toggle() async {
+      if (off) {
+        if (profile == null) return aether();
+        if (target.isNotEmpty &&
+            (!socialPackages.containsKey(target) ||
+                await InstalledApps.isAppInstalled(target) != true)) {
+          notice('Выбранное приложение не найдено. Измените маршрут.');
+          return;
+        }
+        if (!context.mounted ||
+            !await dialogs.showExperimentalFeatureNotice()) {
+          return;
+        }
+        if (!context.mounted) return;
+        if (target.isNotEmpty) {
+          await ref
+              .read(ConfigOptions.serviceMode.notifier)
+              .update(ServiceMode.tun);
+        }
+      }
+      if (context.mounted) {
+        await ref.read(connectionNotifierProvider.notifier).toggleConnection();
+      }
+    }
+
+    Future<void> chooseRoute() async {
+      final installed = <String>[];
+      for (final id in socialPackages.keys) {
+        if (await InstalledApps.isAppInstalled(id) == true) installed.add(id);
+      }
+      if (!context.mounted) return;
+      final selected = await showModalBottomSheet<String>(
+        context: context,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final id in ['', ...installed])
+                  ListTile(
+                    leading: Icon(
+                      id.isEmpty ? Icons.phone_android : Icons.music_note,
+                    ),
+                    title: Text(
+                      id.isEmpty
+                          ? 'Обычные правила Hiddify'
+                          : 'Только ${socialPackages[id]}',
+                    ),
+                    subtitle: id.isEmpty
+                        ? const Text('По умолчанию — всё устройство')
+                        : Text(id),
+                    trailing: id == target ? const Icon(Icons.check) : null,
+                    onTap: () => Navigator.pop(ctx, id),
                   ),
-                  // The page does not move under the finger: no bounce (iOS) or stretch (Android) when it
-                  // fits the screen. It still scrolls, without them, when it does not (a small screen or a
-                  // large font).
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
-                    child: CustomScrollView(
-                      physics: const ClampingScrollPhysics(),
-                      slivers: [
-                        // switch (activeProfile) {
-                        // AsyncData(value: final profile?) =>
-                        MultiSliver(
-                          children: [
-                            // const Gap(100),
-                            switch (activeProfile) {
-                              AsyncData(value: final profile?) => ProfileTile(
-                                profile: profile,
-                                isMain: true,
-                                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                              ),
-                              _ => const Text(""),
-                            },
-                            const SliverFillRemaining(
-                              hasScrollBody: false,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [ConnectionButton(), ActiveProxyDelayIndicator()],
-                                    ),
-                                  ),
-                                  ActiveProxyFooter(),
-                                  Gap(32),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        // AsyncData() => switch (hasAnyProfile) {
-                        //     AsyncData(value: true) => const EmptyActiveProfileHomeBody(),
-                        //     _ => const EmptyProfilesHomeBody(),
-                        //   },
-                        // AsyncError(:final error) => SliverErrorBodyPlaceholder(t.presentShortError(error)),
-                        // _ => const SliverToBoxAdapter(),
-                        // },
-                      ],
+                if (installed.isEmpty)
+                  const ListTile(
+                    title: Text('TikTok не найден'),
+                    subtitle: Text(
+                      'Установите TikTok или TikTok Lite для отдельного маршрута.',
                     ),
                   ),
+                const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    'Режим TikTok заменяет список приложений в настройках Hiddify. Другие приложения идут напрямую.',
+                  ),
                 ),
-              ),
-              if (ref.watch(hasAnyProfileProvider).value ?? false)
-                Positioned(
-                  right: 0,
-                  left: 0,
-                  bottom: 0,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    // tabs of either height stand on the bottom edge
-                    crossAxisAlignment: CrossAxisAlignment.end,
+              ],
+            ),
+          ),
+        ),
+      );
+      if (selected == null ||
+          !context.mounted ||
+          ref.read(connectionNotifierProvider).valueOrNull is! Disconnected) {
+        return;
+      }
+      if (selected.isNotEmpty) {
+        await ref
+            .read(ConfigOptions.serviceMode.notifier)
+            .update(ServiceMode.tun);
+      }
+      if (context.mounted) {
+        await ref.read(Preferences.auraPackage.notifier).update(selected);
+      }
+    }
+
+    final action = !off
+        ? 'Отключить'
+        : busy
+        ? 'Загрузка…'
+        : profile == null
+        ? 'Добавить Aether'
+        : 'Подключить';
+    return Scaffold(
+      backgroundColor: _ink,
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0, -.34),
+            radius: .86,
+            colors: [accent.withValues(alpha: .17), _ink],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+                children: [
+                  Row(
                     children: [
-                      // in proxy mode, a smaller tab beside this one on how to point apps at the proxy
-                      const Flexible(child: LocalProxyHint()),
-                      Material(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(16),
-                          topRight: Radius.circular(16),
+                      const Icon(
+                        Icons.change_history_rounded,
+                        color: _mint,
+                        size: 30,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'AURA',
+                        style: TextStyle(
+                          color: Colors.white,
+                          letterSpacing: 6,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 20,
                         ),
-                        child: InkWell(
-                          borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(16),
-                            topRight: Radius.circular(16),
-                          ),
-                          onTap: () => ref.read(bottomSheetsNotifierProvider.notifier).showQuickSettings(),
-                          child: Container(
-                            height: 32,
-                            padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(t.pages.home.quickSettings),
-                                const Gap(4),
-                                const Icon(Icons.arrow_drop_up_rounded, size: 16),
-                              ],
-                            ),
-                          ),
-                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Добавить профиль',
+                        onPressed: canChange
+                            ? () => sheets.showAddProfile()
+                            : null,
+                        icon: const Icon(Icons.add_circle_outline, color: _ice),
                       ),
                     ],
                   ),
-                ),
-            ],
+                  const SizedBox(height: 22),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 25,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (failure != null)
+                    TextButton(
+                      onPressed: () =>
+                          dialogs.showCustomAlertFromErr(failure.present(t)),
+                      child: const Text('Подробнее об ошибке'),
+                    ),
+                  const ActiveProxyDelayIndicator(),
+                  const SizedBox(height: 20),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(13),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: accent.withValues(alpha: .36),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: accent.withValues(alpha: .13),
+                            blurRadius: 46,
+                          ),
+                        ],
+                      ),
+                      child: SizedBox.square(
+                        dimension: 164,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Material(
+                              shape: const CircleBorder(),
+                              clipBehavior: Clip.antiAlias,
+                              color: Colors.transparent,
+                              child: Ink(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      accent,
+                                      if (online)
+                                        const Color(0xff42bbab)
+                                      else
+                                        const Color(0xff77ebdf),
+                                    ],
+                                  ),
+                                ),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap:
+                                      busy ||
+                                          active.isLoading ||
+                                          status is Disconnecting ||
+                                          status == null && !state.hasError
+                                      ? null
+                                      : toggle,
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        profile == null
+                                            ? Icons.add_rounded
+                                            : Icons.power_settings_new_rounded,
+                                        size: 46,
+                                        color: _ink,
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 15,
+                                        ),
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            action,
+                                            style: const TextStyle(
+                                              fontSize: 15,
+                                              color: _ink,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (switching || busy)
+                              const IgnorePointer(
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 3,
+                                  color: Colors.white,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  Material(
+                    color: const Color(0xff172134),
+                    borderRadius: BorderRadius.circular(24),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        _row(
+                          Icons.layers_outlined,
+                          'Профиль',
+                          profile?.name ?? 'Добавить вручную',
+                          busy
+                              ? null
+                              : () => profile == null
+                                    ? sheets.showAddProfile()
+                                    : sheets.showProfilesOverview(),
+                        ),
+                        const Divider(
+                          height: 1,
+                          indent: 58,
+                          color: Color(0xff29354b),
+                        ),
+                        _row(
+                          Icons.alt_route_rounded,
+                          'Маршрут',
+                          target.isEmpty
+                              ? (ref.watch(Preferences.perAppProxyEnabled)
+                                    ? 'По правилам приложений'
+                                    : 'Всё устройство')
+                              : 'Только ${socialPackages[target] ?? 'TikTok'}',
+                          canChange ? chooseRoute : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (profile != null && profile.name != 'Aether' && canChange)
+                    TextButton(
+                      onPressed: aether,
+                      child: const Text(
+                        'Найти Aether в Hiddify',
+                        style: TextStyle(color: _ice),
+                      ),
+                    ),
+                  if (profile == null)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'Aether из каталога Hiddify • WARP / MASQUE\nПеред импортом ознакомьтесь с условиями.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _muted, fontSize: 13),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  const ActiveProxyFooter(),
+                  const Text(
+                    'На основе Hiddify 5.9.15',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class AppVersionLabel extends HookConsumerWidget {
-  const AppVersionLabel({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = ref.watch(translationsProvider).requireValue;
-    final theme = Theme.of(context);
-
-    final version = ref.watch(appInfoProvider).requireValue.presentVersion;
-    if (version.isBlank) return const SizedBox();
-
-    return Semantics(
-      label: t.common.version,
-      button: false,
-      child: Container(
-        decoration: BoxDecoration(color: theme.colorScheme.secondaryContainer, borderRadius: BorderRadius.circular(4)),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-        child: Text(
-          version,
-          textDirection: TextDirection.ltr,
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSecondaryContainer),
         ),
       ),
     );
   }
+
+  Widget _row(IconData icon, String title, String value, VoidCallback? tap) =>
+      ListTile(
+        enabled: tap != null,
+        onTap: tap,
+        minVerticalPadding: 14,
+        leading: Icon(icon, color: _mint),
+        title: Text(title, style: const TextStyle(color: _muted, fontSize: 12)),
+        subtitle: Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        trailing: Icon(
+          tap == null
+              ? Icons.lock_outline_rounded
+              : Icons.chevron_right_rounded,
+          color: _muted,
+        ),
+      );
 }

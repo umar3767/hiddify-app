@@ -14,6 +14,7 @@ import 'package:logging/logging.dart';
 bool _debugIntroPage = false;
 
 abstract class Preferences {
+  static final auraPackage = PreferencesNotifier.create<String, String>('aura_package', '');
   static final introCompleted = PreferencesNotifier.create(
     "intro_completed",
     false,
